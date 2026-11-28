@@ -1,5 +1,12 @@
 # bench-psu
 
+> **Archived: this project continues as [ai-bench-psu](https://github.com/TechBlueprints/ai-bench-psu).**
+> ai-bench-psu is the same code made device-neutral: driver contracts with this Kiprim code as the
+> `owon-scpi` driver, temperature sensors (`temper`), opt-in temperature interlocks, `benchctl` and
+> `benchtop`, with the same `/api/status` keys. Its `install.sh upgrade` takes over a bench-psu host
+> in place (unit, user, config, token and USB port kept; `kiprim` stays as a compatibility
+> launcher). No further changes are made here.
+
 > **Experimental. Use at your own risk.** This software drives a laboratory power supply that
 > can deliver 60 V or 20 A, enough to start fires, destroy equipment and injure people.
 > **Read the code yourself** before you point it at real hardware. A software bug, a wrong
