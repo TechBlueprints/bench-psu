@@ -130,8 +130,13 @@ of the CLI that runs from memory:
 (yellow) and amps (cyan), a chart of both over the last 10 minutes with volts on the left axis and
 amps on the right (like the supply's own front screen), a band with output ON/OFF, CV/CC, the
 output-on time, power and the OVP/OCP/OTP trip flags, then setpoints and protection limits, the
-Wh / Ah counters and the daemon's link health. `+` and `-` change the chart span (1 minute to
-6 hours); `q` quits.
+Wh / Ah counters and the daemon's link health. The chart also draws the voltage setpoint and the
+current limit as dotted lines while the output is on, marks each setpoint change with a ▼ on its
+top border, and has a mode strip under it (CV green, CC amber, output off grey, fault red). Under
+each big readout, while the output is on, a trend: the least-squares slope in mV/min and mA/min
+over the last 10 minutes, restarting when the output goes on or a setpoint changes (it needs
+30 s of data first) and cleared when the output goes off. `+` and `-` change the chart span
+(1 minute to 6 hours); `q` quits.
 
 It reads `GET /api/status` and nothing else: no token, no writes, no tty, so it can run anywhere
 (`KIPRIM_URL=http://<host>:8100 kiprim top`). The chart is the display's own memory of what it

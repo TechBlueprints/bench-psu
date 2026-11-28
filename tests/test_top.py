@@ -77,10 +77,21 @@ def test_history_columns_bucket_and_gap():
     now = 1000.0
     for t in range(940, 1000):  # the last minute only, 1 Hz
         h.add(float(t), 1.0, 0.5)
-    v, a = h.columns(now, 120.0, 12)  # 10 s per column, 2 minutes
+    cols = h.columns(now, 120.0, 12)  # 10 s per column, 2 minutes
+    v, a = cols["v"], cols["a"]
     assert v[:6] == [None] * 6 and a[:6] == [None] * 6  # nothing in the first minute: a gap
     assert all(x == pytest.approx(1.0) for x in v[6:])
     assert all(x == pytest.approx(0.5) for x in a[6:])
+
+
+def test_history_columns_carry_setpoints_and_mode():
+    h = top.History()
+    for t in range(0, 60):
+        h.add(float(t), 1.0, 0.1, 2.0 if t < 30 else 2.5, 0.1, "cc" if t < 50 else "cv", True)
+    cols = h.columns(60.0, 60.0, 6)
+    assert cols["sv"] == [2.0, 2.0, 2.0, 2.5, 2.5, 2.5]
+    assert cols["mode"] == ["cc"] * 5 + ["cv"]
+    assert cols["out"] == [True] * 6
 
 
 def test_history_drops_old_samples():
@@ -88,6 +99,66 @@ def test_history_drops_old_samples():
     for t in range(100):
         h.add(float(t), 1.0, 1.0)
     assert h.samples[0][0] >= 89
+
+
+# ---- trends -------------------------------------------------------------------
+def feed(v, t0, seconds, volts=lambda t: 0.5 + 0.001 * t, sp=(2.0, 0.1), output=True):
+    for i in range(seconds):
+        t = t0 + i
+        v.update(status(output=output, setpoints={"voltage": sp[0], "current": sp[1]},
+                        measured={"voltage": volts(t), "current": 0.1, "power": 0.05}), None, t)
+    return t0 + seconds - 1
+
+
+def test_slope_and_rate_format():
+    assert top.slope([(0, 0.0), (10, 1.0), (20, 2.0)]) == pytest.approx(0.1)
+    assert top.slope([(0, 1.0), (1, 1.0)]) is None
+    assert top.fmt_rate(0.001, "V") == "+60.0 mV/min"
+    assert top.fmt_rate(-0.05, "V") == "-3.00 V/min"
+
+
+def test_trend_runs_while_on_restarts_on_a_step_and_clears_when_off():
+    v = top.View("http://x")
+    t = feed(v, 1000.0, 10)
+    tr = v.trend(t)
+    assert tr["v"] is None and tr["span"] == pytest.approx(9)  # settling
+    assert "trend: settling" in frame(v, t).text()
+    t = feed(v, t + 1, 120)
+    tr = v.trend(t)
+    assert tr["v"] == pytest.approx(0.001) and tr["a"] == pytest.approx(0.0, abs=1e-12)
+    text = frame(v, t).text()
+    assert "▲ +60.0 mV/min" in text and "over 2m" in text
+    t = feed(v, t + 1, 5, sp=(2.5, 0.1))  # a ladder step restarts the fit
+    assert v.trend(t)["v"] is None
+    t = feed(v, t + 1, 3, output=False)  # the supply stopped: no trend at all
+    assert v.trend(t) is None
+    assert "trend" not in frame(v, t).text() and "mV/min" not in frame(v, t).text()
+    t = feed(v, t + 1, 40)  # on again: a fresh fit from the new start only
+    assert v.trend(t)["span"] == pytest.approx(39)
+
+
+def test_trend_uses_at_most_ten_minutes():
+    v = top.View("http://x")
+    t = feed(v, 0.0, 900, volts=lambda t: 1.0 if t < 300 else 1.0 + 0.002 * (t - 300))
+    tr = v.trend(t)
+    assert tr["span"] == pytest.approx(top.TREND_MAX_S, abs=1)
+    assert tr["v"] == pytest.approx(0.002, rel=0.05)
+
+
+def test_chart_draws_setpoints_markers_and_mode_strip():
+    v = top.View("http://x", window=60)
+    t = feed(v, 0.0, 30, volts=lambda t: 0.8, sp=(2.0, 0.1))
+    for i in range(30):
+        v.update(status(mode="cv", setpoints={"voltage": 2.5, "current": 0.1},
+                        measured={"voltage": 2.5, "current": 0.05, "power": 0.1}), None, t + 1 + i)
+    g = frame(v, t + 30)
+    text = g.text()
+    assert "┄" in text and "▼" in text
+    assert styles_with(g, "▼") == {"v_set"}
+    strip = next(row for row in text.split("\n") if row.lstrip().startswith("mode"))
+    assert "━" in strip and strip.rstrip().endswith("CV CC")
+    y = text.split("\n").index(strip)
+    assert {"mode_cc", "mode_cv"} <= {st for st in g.styles[y] if st}
 
 
 # ---- states ------------------------------------------------------------------
@@ -143,6 +214,18 @@ def test_supply_link_problems(link, label):
     assert v.alert(now)[0] == label
     assert not v.history.samples  # a stale reading is not charted
     assert f" {label}: " in frame(v, now).text()
+
+
+def test_last_error_only_while_the_link_is_down():
+    v = top.View("http://x")
+    now = time.time()
+    link = {"state": "ok", "ok": True, "age_s": 0.1, "poll_hz": 4.0, "reconnects": 1,
+            "connected_since": "2026-11-28T00:16:16+00:00", "last_error": "*IDN? failed: old"}
+    v.update(status(link=link), None, now)
+    text = frame(v, now).text()
+    assert "IDN" not in text and "up since 2026-11-2" in text
+    v.update(status(link=dict(link, state="no-reply", ok=False)), None, now)
+    assert "*IDN? failed: old" in frame(v, now).text()
 
 
 def test_trip_is_red():
