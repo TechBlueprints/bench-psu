@@ -204,6 +204,14 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("unlock", help="unlock the front panel")
     s = sub.add_parser("watch", help="print measurements until Ctrl-C")
     s.add_argument("-i", "--interval", type=float, default=1.0)
+    s = sub.add_parser("top", help="full-screen live display (reads the daemon only, never writes)")
+    s.add_argument("-i", "--interval", type=float, default=0.5, help="seconds between reads (default 0.5)")
+    s.add_argument("--window", default="10m", help="chart span: 90s, 10m, 1h (default 10m; +/- change it)")
+    s.add_argument("--stale-after", type=float, default=3.0,
+                   help="seconds without a fresh reading before the display says STALE or NO LINK")
+    s.add_argument("--timeout", type=float, default=2.0, help="HTTP timeout per read")
+    s.add_argument("--once", action="store_true", help="print one frame as text and exit (1 if not fresh)")
+    s.add_argument("--size", default="120x37", help="frame size for --once, COLSxROWS")
     s = sub.add_parser("probe", help="run the protocol table and print a conformance table")
     s.add_argument("--level", choices=probe.LEVELS, default="queries",
                    help="queries (default, changes nothing) < setters < output < ocp_quirk")
@@ -234,6 +242,20 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(f"kiprim: config: {exc}", file=sys.stderr)
         return EXIT_ERROR
+    if args.cmd == "top":
+        if args.direct:
+            print("kiprim: top reads the daemon's API only; it has no --direct mode", file=sys.stderr)
+            return EXIT_REFUSED
+        from . import top
+        try:
+            window = top.parse_window(args.window)
+            cols, rows = (int(x) for x in args.size.lower().split("x"))
+        except ValueError as exc:
+            print(f"kiprim: top: {exc}", file=sys.stderr)
+            return EXIT_REFUSED
+        return top.run(args.url or f"http://127.0.0.1:{cfg.port}", interval=max(0.1, args.interval),
+                       window=window, stale_after=args.stale_after, timeout=args.timeout,
+                       once=args.once, size=(cols, rows))
     try:
         if args.direct:
             if args.device:

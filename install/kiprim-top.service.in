@@ -1,0 +1,49 @@
+# SPDX-License-Identifier: Apache-2.0
+# kiprim-top: the live display on a local monitor (virtual console tty@VT@).
+# Optional: installed by `install.sh install --display`. It reads bench-psud's
+# API on localhost and nothing else: it never opens the supply's tty and never
+# sends a write. On start it switches the console to tty@VT@; the login prompts
+# on tty1-6 stay where they are (Ctrl+Alt+F1 for a login, Alt+F@VT@ back).
+[Unit]
+Description=Bench PSU live display on tty@VT@ (kiprim top)
+Documentation=file:///usr/local/share/doc/bench-psu/README.md
+After=bench-psud.service systemd-user-sessions.service
+
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=TERM=linux LANG=C.UTF-8
+# A larger console font where the distribution has it (Debian: console-setup-linux);
+# a missing font is ignored. Both run with privileges, before the display starts.
+ExecStartPre=-+/usr/bin/setfont -C /dev/tty@VT@ Lat15-TerminusBold32x16
+ExecStartPre=-+/usr/bin/chvt @VT@
+ExecStart=/usr/local/bin/kiprim --url http://127.0.0.1:@PORT@ top
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty@VT@
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=always
+RestartSec=2
+SyslogIdentifier=kiprim-top
+
+# Hardening: it needs its tty (opened by systemd) and localhost HTTP, nothing else.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

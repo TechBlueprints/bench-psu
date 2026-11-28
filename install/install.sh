@@ -4,9 +4,14 @@
 # a checkout (or an unpacked `git archive`). Idempotent.
 #
 #   install.sh install [--id-path <ID_PATH>] [--tty /dev/ttyUSB0] [--allow-from <CIDR>]
+#                      [--display [--display-vt N] | --no-display]
 #   install.sh upgrade            same as install; keeps config, token, udev rule, firewall file
-#                                 (--tty or --id-path rewrites the udev rule, e.g. after moving
-#                                 the supply to another USB port)
+#                                 and the display (--tty or --id-path rewrites the udev rule, e.g.
+#                                 after moving the supply to another USB port)
+#
+# --display installs kiprim-top.service: the live display (`kiprim top`) on
+# virtual console N (default 8, outside logind's tty1-6), started at boot.
+# --no-display removes it. Without either, an upgrade keeps whatever is there.
 #
 # --allow-from writes /etc/nftables.d/bench-psu.nft opening the daemon's TCP
 # port to that network, for hosts whose nftables.conf includes /etc/nftables.d/*.nft
@@ -27,6 +32,7 @@ UNIT=/etc/systemd/system/bench-psud.service
 RULE=/etc/udev/rules.d/70-kiprim.rules
 SYSUSERS=/etc/sysusers.d/bench-psu.conf
 NFT=/etc/nftables.d/bench-psu.nft
+DUNIT=/etc/systemd/system/kiprim-top.service
 
 say() { printf 'bench-psu: %s\n' "$*"; }
 die() { say "error: $*" >&2; exit 1; }
@@ -50,6 +56,10 @@ detect_id_path() {
     udevadm info -q property -n "$tty" | sed -n 's/^ID_PATH=//p'
 }
 
+config_port() {
+    python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("http", {}).get("port", 8100))' "$ETC/config.toml"
+}
+
 write_launcher() {
     target=$1 module=$2
     cat > "$target.new" <<EOF
@@ -65,12 +75,15 @@ EOF
 }
 
 do_install() {
-    id_path="" tty="" allow_from=""
+    id_path="" tty="" allow_from="" display="" display_vt=""
     while [ $# -gt 0 ]; do
         case $1 in
             --id-path) id_path=$2; shift 2 ;;
             --tty) tty=$2; shift 2 ;;
             --allow-from) allow_from=$2; shift 2 ;;
+            --display) display=1; shift ;;
+            --no-display) display=0; shift ;;
+            --display-vt) display_vt=$2; display=1; shift 2 ;;
             *) die "unknown option $1" ;;
         esac
     done
@@ -124,7 +137,7 @@ do_install() {
 
     # firewall drop-in (optional)
     if [ -n "$allow_from" ]; then
-        port=$(python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("http", {}).get("port", 8100))' "$ETC/config.toml")
+        port=$(config_port)
         mkdir -p "$(dirname "$NFT")"
         case $allow_from in *:*) fam=ip6 ;; *) fam=ip ;; esac
         printf '# bench-psu: API, status page and MCP (installed by bench-psu install.sh)\nadd rule inet filter input %s saddr %s tcp dport %s accept\n' \
@@ -149,6 +162,27 @@ do_install() {
         systemctl start bench-psud.service
         say "started bench-psud"
     fi
+    # live display (optional): kept on upgrade unless --no-display
+    [ -z "$display" ] && [ -e "$DUNIT" ] && display=1
+    if [ "$display" = 1 ]; then
+        [ -n "$display_vt" ] || display_vt=$(sed -n 's|^TTYPath=/dev/tty||p' "$DUNIT" 2>/dev/null || true)
+        [ -n "$display_vt" ] || display_vt=8
+        case $display_vt in ''|*[!0-9]*) die "--display-vt takes a console number, e.g. 8" ;; esac
+        sed -e "s|@VT@|$display_vt|g" -e "s|@PORT@|$(config_port)|g" \
+            "$SRC/install/kiprim-top.service.in" > "$DUNIT.new"
+        mv "$DUNIT.new" "$DUNIT"
+        systemctl daemon-reload
+        systemctl enable kiprim-top.service >/dev/null
+        systemctl restart kiprim-top.service
+        say "display: kiprim-top on tty$display_vt"
+    elif [ "$display" = 0 ] && [ -e "$DUNIT" ]; then
+        systemctl disable --now kiprim-top.service 2>/dev/null || true
+        chvt 1 2>/dev/null || true
+        rm -f "$DUNIT"
+        systemctl daemon-reload
+        say "display removed"
+    fi
+
     if [ -e /dev/kiprim ]; then
         say "/dev/kiprim -> $(readlink -f /dev/kiprim)"
     else
@@ -162,7 +196,11 @@ do_uninstall() {
     if systemctl list-unit-files bench-psud.service >/dev/null 2>&1; then
         systemctl disable --now bench-psud.service 2>/dev/null || true
     fi
-    rm -f "$UNIT" "$BIN/kiprim" "$BIN/bench-psud"
+    if [ -e "$DUNIT" ]; then
+        systemctl disable --now kiprim-top.service 2>/dev/null || true
+        chvt 1 2>/dev/null || true
+    fi
+    rm -f "$UNIT" "$DUNIT" "$BIN/kiprim" "$BIN/bench-psud"
     systemctl daemon-reload
     rm -rf "$LIB" "$DOC"
     if [ -e "$NFT" ]; then
@@ -192,5 +230,5 @@ cmd=${1:-}
 case $cmd in
     install|upgrade) do_install "$@" ;;
     uninstall) do_uninstall "$@" ;;
-    *) die "usage: install.sh install|upgrade [--id-path P] [--tty DEV] [--allow-from CIDR] | uninstall [--purge]" ;;
+    *) die "usage: install.sh install|upgrade [--id-path P] [--tty DEV] [--allow-from CIDR] [--display [--display-vt N] | --no-display] | uninstall [--purge]" ;;
 esac

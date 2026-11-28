@@ -18,6 +18,8 @@ dialect over a CH340 USB-serial bridge; the host puts it on the network.
   poll), serves a JSON API, a status page and an **MCP endpoint**, logs every state change and a
   periodic measurement sample as JSON lines, and keeps Wh / Ah counters.
 - **CLI** (`kiprim`): talks to the daemon; `--direct` opens the tty when the daemon is stopped.
+- **Live display** (`kiprim top`, optional service): big volts and amps and a scrolling chart on
+  a terminal or on a monitor plugged into the host, reading the daemon's API only.
 - **Simulator** and tests: a fake supply modelled on what the real unit answered.
 
 ## Disclaimer
@@ -83,7 +85,8 @@ Needs `python3` ≥ 3.11 and nothing else. From a checkout on the host, as root:
 install/install.sh install            # detects the CH340 tty, writes the udev rule
 install/install.sh install --tty /dev/ttyUSB0      # if more than one CH340 is present
 install/install.sh install --allow-from 10.0.0.0/16  # also open the port in nftables (see below)
-install/install.sh upgrade            # same as install; keeps config, token and udev rule
+install/install.sh install --display  # also the live display on the host's monitor (tty8)
+install/install.sh upgrade            # same as install; keeps config, token, udev rule and display
 install/install.sh uninstall [--purge]
 ```
 
@@ -105,6 +108,7 @@ What it installs:
 | `/etc/sysusers.d/bench-psu.conf` | system user `bench-psu`, member of `dialout` |
 | `/etc/nftables.d/bench-psu.nft` | only with `--allow-from` |
 | `/etc/systemd/system/bench-psud.service` | the unit, enabled, sandboxed (`ProtectSystem=strict`, `DevicePolicy=closed` + `char-ttyUSB`) |
+| `/etc/systemd/system/kiprim-top.service` | only with `--display`: the live display on a virtual console, enabled |
 
 CH340 bridges carry no USB serial number, so the supply is identified by the port it is plugged
 into: move it to another USB port and re-run `install.sh install --tty /dev/ttyUSBn`.
@@ -119,6 +123,31 @@ firewalls, open the port yourself.
 To try the hardware before installing anything, `scripts/bundle.py` prints a single-file copy
 of the CLI that runs from memory:
 `python3 scripts/bundle.py | ssh <host> python3 - --direct --device /dev/ttyUSB0 probe`.
+
+## Live display
+
+`kiprim top` is a full-screen view for a screen at the bench, in the style of `nvtop`: big volts
+(yellow) and amps (cyan), a chart of both over the last 10 minutes with volts on the left axis and
+amps on the right (like the supply's own front screen), a band with output ON/OFF, CV/CC, the
+output-on time, power and the OVP/OCP/OTP trip flags, then setpoints and protection limits, the
+Wh / Ah counters and the daemon's link health. `+` and `-` change the chart span (1 minute to
+6 hours); `q` quits.
+
+It reads `GET /api/status` and nothing else: no token, no writes, no tty, so it can run anywhere
+(`KIPRIM_URL=http://<host>:8100 kiprim top`). The chart is the display's own memory of what it
+has read, so it starts empty when the display starts. When the daemon cannot be reached, a red
+`NO LINK` banner says so and the last reading turns red with its time. A red `STALE` or `NO LINK`
+banner also appears when the daemon itself has had no fresh poll from the supply for
+`--stale-after` seconds (default 3). `kiprim top --once` prints one frame as text and exits 1
+when the reading is not fresh.
+
+`install.sh install --display` runs it at boot on a local monitor: `kiprim-top.service` on
+virtual console 8 (`--display-vt N` for another), outside the login consoles tty1–6, which keep
+their prompts (Ctrl+Alt+F1 to log in, Alt+F8 back to the display). It sets the
+`Lat15-TerminusBold32x16` console font if the distribution has it (120×37 on a 1920×1200
+monitor), runs as a dynamic user that may reach only localhost, and systemd restarts it if it
+stops. `--no-display` removes it. Nothing beyond `python3` is needed: `curses` is in the
+standard library and the font comes with Debian's `console-setup`.
 
 ## Config
 
@@ -225,6 +254,7 @@ kiprim ovp 15 | ocp 5 [--live]  protection limits
 kiprim reset-counters         zero the daemon's Wh / Ah counters
 kiprim lock | unlock          front panel
 kiprim watch [-i 1]           measurements until Ctrl-C
+kiprim top [--window 10m]     full-screen live display (big V and A, chart); read-only
 kiprim probe [--level L] [--markdown]
 kiprim --direct status        bypass the daemon (it must be stopped)
 kiprim --json status          JSON output

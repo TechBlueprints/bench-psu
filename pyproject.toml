@@ -1,7 +1,7 @@
 [project]
 name = "bench-psu"
-version = "0.2.0"
-description = "Headless control of a Kiprim DC620S bench power supply: driver, daemon with HTTP API and MCP endpoint, CLI"
+version = "0.3.0"
+description = "Headless control of a Kiprim DC620S bench power supply: driver, daemon with HTTP API and MCP endpoint, CLI, live display"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"
