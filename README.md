@@ -87,6 +87,7 @@ install/install.sh install --tty /dev/ttyUSB0      # if more than one CH340 is p
 install/install.sh install --allow-from 10.0.0.0/16  # also open the port in nftables (see below)
 install/install.sh install --display  # also the live display on the host's monitor (tty8)
 install/install.sh upgrade            # same as install; keeps config, token, udev rule and display
+install/install.sh upgrade --no-restart  # install, but leave a running bench-psud on its old code
 install/install.sh uninstall [--purge]
 ```
 

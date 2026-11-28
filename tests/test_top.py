@@ -94,6 +94,17 @@ def test_history_columns_carry_setpoints_and_mode():
     assert cols["out"] == [True] * 6
 
 
+def test_shown_url_names_the_host_for_loopback(monkeypatch):
+    monkeypatch.setattr(top.socket, "getfqdn", lambda: "bench.example.net")
+    assert top.shown_url("http://127.0.0.1:8100") == "http://bench.example.net:8100"
+    assert top.shown_url("http://localhost:8100/") == "http://bench.example.net:8100"
+    assert top.shown_url("http://[::1]:8100") == "http://bench.example.net:8100"
+    assert top.shown_url("http://10.1.2.3:8100") == "http://10.1.2.3:8100"
+    assert top.shown_url("http://bench-psu:8100") == "http://bench-psu:8100"
+    monkeypatch.setattr(top.socket, "getfqdn", lambda: "localhost")
+    assert top.shown_url("http://127.0.0.1:8100") == "http://127.0.0.1:8100"
+
+
 def test_history_drops_old_samples():
     h = top.History(keep_s=10)
     for t in range(100):

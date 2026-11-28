@@ -4,7 +4,7 @@
 # a checkout (or an unpacked `git archive`). Idempotent.
 #
 #   install.sh install [--id-path <ID_PATH>] [--tty /dev/ttyUSB0] [--allow-from <CIDR>]
-#                      [--display [--display-vt N] | --no-display]
+#                      [--display [--display-vt N] | --no-display] [--no-restart]
 #   install.sh upgrade            same as install; keeps config, token, udev rule, firewall file
 #                                 and the display (--tty or --id-path rewrites the udev rule, e.g.
 #                                 after moving the supply to another USB port)
@@ -12,6 +12,10 @@
 # --display installs kiprim-top.service: the live display (`kiprim top`) on
 # virtual console N (default 8, outside logind's tty1-6), started at boot.
 # --no-display removes it. Without either, an upgrade keeps whatever is there.
+#
+# --no-restart leaves a running bench-psud alone: the new files are installed
+# and it keeps running the code it started with until its next restart (for an
+# upgrade that changes only the CLI or the display, e.g. while a charge runs).
 #
 # --allow-from writes /etc/nftables.d/bench-psu.nft opening the daemon's TCP
 # port to that network, for hosts whose nftables.conf includes /etc/nftables.d/*.nft
@@ -75,7 +79,7 @@ EOF
 }
 
 do_install() {
-    id_path="" tty="" allow_from="" display="" display_vt=""
+    id_path="" tty="" allow_from="" display="" display_vt="" no_restart=0
     while [ $# -gt 0 ]; do
         case $1 in
             --id-path) id_path=$2; shift 2 ;;
@@ -84,6 +88,7 @@ do_install() {
             --display) display=1; shift ;;
             --no-display) display=0; shift ;;
             --display-vt) display_vt=$2; display=1; shift 2 ;;
+            --no-restart) no_restart=1; shift ;;
             *) die "unknown option $1" ;;
         esac
     done
@@ -156,8 +161,12 @@ do_install() {
     systemctl daemon-reload
     systemctl enable bench-psud.service >/dev/null
     if systemctl is-active --quiet bench-psud.service; then
-        systemctl restart bench-psud.service
-        say "restarted bench-psud (output untouched)"
+        if [ "$no_restart" = 1 ]; then
+            say "bench-psud left running on the code it started with (--no-restart); new code at its next restart"
+        else
+            systemctl restart bench-psud.service
+            say "restarted bench-psud (output untouched)"
+        fi
     else
         systemctl start bench-psud.service
         say "started bench-psud"
@@ -230,5 +239,5 @@ cmd=${1:-}
 case $cmd in
     install|upgrade) do_install "$@" ;;
     uninstall) do_uninstall "$@" ;;
-    *) die "usage: install.sh install|upgrade [--id-path P] [--tty DEV] [--allow-from CIDR] [--display [--display-vt N] | --no-display] | uninstall [--purge]" ;;
+    *) die "usage: install.sh install|upgrade [--id-path P] [--tty DEV] [--allow-from CIDR] [--display [--display-vt N] | --no-display] [--no-restart] | uninstall [--purge]" ;;
 esac

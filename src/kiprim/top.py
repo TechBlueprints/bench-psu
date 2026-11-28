@@ -21,8 +21,11 @@ from __future__ import annotations
 import json
 import locale
 import math
+import ipaddress
 import signal
+import socket
 import sys
+import urllib.parse
 import time
 import urllib.error
 import urllib.request
@@ -121,6 +124,24 @@ def _n(x, unit, decimals=3):
     return f"{'-' if x is None else format(x, f'.{decimals}f')} {unit}"
 
 
+def shown_url(url: str) -> str:
+    """The address to print for people: a loopback URL (the display on the daemon's own
+    host) is shown with the host's name instead, since 127.0.0.1 means nothing elsewhere."""
+    try:
+        u = urllib.parse.urlsplit(url)
+        host = u.hostname or ""
+        loop = host == "localhost" or ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return url
+    if not loop:
+        return url
+    name = socket.getfqdn()
+    if not name or name.startswith("localhost"):
+        return url
+    port = f":{u.port}" if u.port else ""
+    return f"{u.scheme}://{name}{port}"
+
+
 # ---- history ---------------------------------------------------------------
 class History:
     """Samples kept by the display itself: (time, volts, amps, volts setpoint, current
@@ -205,6 +226,7 @@ class View:
     def __init__(self, url: str, window: float = 600.0, stale_after: float = 3.0,
                  history: History | None = None):
         self.url = url
+        self.shown_url = shown_url(url)
         self.window = window
         self.stale_after = stale_after
         self.history = history or History()
@@ -526,7 +548,7 @@ def render(put, h: int, w: int, view: View, now: float) -> None:
         link_txt += f"  last error: {link['last_error']}"
     put(y, 0, link_txt, "normal" if fresh else "stale")
     y += 1
-    foot = f"{view.url}  read-only  bench-psud {daemon.get('version', '?')}"
+    foot = f"{view.shown_url}  read-only  bench-psud {daemon.get('version', '?')}"
     if view.last_ok:
         foot += f"  last reading {datetime.fromtimestamp(view.last_ok):%H:%M:%S}"
     put(h - 1, 0, foot, "dim")
